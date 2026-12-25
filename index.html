@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>для тебе</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block;touch-action:manipulation}</style>
+</head>
+<body>
+<canvas id="c" aria-label="Троянда зі слів «для тебе». Торкніться, щоб повторити"></canvas>
+<script>
+const WORD = "для*тебе*";                 // тут можна змінити напис
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+let W, H, cell, cols, rows;
+function resize() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * d; cv.height = H * d;
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  g.setTransform(d, 0, 0, d, 0, 0);
+  cell = Math.max(5, Math.min(W, H) / 68);
+  cols = Math.ceil(W / cell); rows = Math.ceil(H / cell);
+  g.font = `bold ${cell * 1.35}px monospace`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+}
+addEventListener('resize', resize); resize();
+
+// кількість пелюсток, довжина, нахил у повному цвіті
+const LAYERS = [[3,.50,.12],[4,.62,.28],[5,.74,.48],[5,.86,.72],[6,.98,1.02],[6,1.08,1.32]];
+const mix = (a,b,t) => a + (b-a)*t;
+const ease = t => { t = Math.max(0, Math.min(1, t)); return t*t*(3-2*t); };
+
+function point(l, i, u, v, b) {
+  const [k, len, open] = LAYERS[l];
+  const tilt = mix(.05 + l*.035, open, b);
+  const L = len * mix(.72, 1, b);
+  const vv = v * (1 - .22*u*u);                       // округлий край
+  const a = 2*Math.PI*i/k + l*1.1
+          + u * (Math.PI/k) * 1.3 * Math.sqrt(Math.sin(Math.PI*(.12 + .7*v)));
+  const curl = b * Math.pow(vv, 5) * (l/5);
+  const r = L * (Math.sin(tilt)*vv + .28*Math.sin(Math.PI*vv*.85) + .16*curl) + .03*u*u;
+  const y = L * (Math.cos(tilt)*vv - .14*curl);
+  return [r*Math.cos(a), y, r*Math.sin(a)];
+}
+
+function render(t, bloom, burst) {
+  const depth = new Float32Array(cols*rows).fill(-1e9);
+  const light = new Float32Array(cols*rows);
+  const yaw = t * .55, cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(.82), sp = Math.sin(.82);
+  const S = Math.min(W*.46, H*.34) / mix(.8, 1.05, bloom);
+  const view = p => {
+    const x = p[0]*cy - p[2]*sy, z = p[0]*sy + p[2]*cy;
+    return [x, p[1]*cp - z*sp, p[1]*sp + z*cp];
+  };
+  LAYERS.forEach(([k], l) => {
+    for (let i = 0; i < k; i++)
+      for (let a = 0; a <= 22; a++)
+        for (let c = 1; c <= 24; c++) {
+          const u = a/11 - 1, v = c/24;
+          const p = view(point(l,i,u,v,bloom));
+          const col = Math.floor((W/2 + p[0]*S)/cell);
+          const row = Math.floor((H/2 - (p[1]-.32)*S)/cell);
+          if (col < 0 || row < 0 || col >= cols || row >= rows) continue;
+          const n = row*cols + col;
+          if (p[2] <= depth[n]) continue;
+          const q = view(point(l,i,u+.03,v,bloom)), s = view(point(l,i,u,v+.03,bloom));
+          const ax=q[0]-p[0], ay=q[1]-p[1], az=q[2]-p[2], bx=s[0]-p[0], by=s[1]-p[1], bz=s[2]-p[2];
+          let nx=ay*bz-az*by, ny=az*bx-ax*bz, nz=ax*by-ay*bx;
+          const m = Math.hypot(nx,ny,nz) || 1;
+          const diff = Math.abs((-.45*nx + .6*ny + .66*nz)/m);
+          const edge = Math.pow(v,7)*.38 + Math.pow(Math.abs(u),6)*.18;
+          depth[n] = p[2];
+          light[n] = Math.min(1, .08 + .62*diff*(.45 + .55*v) + edge);
+        }
+  });
+
+  g.fillStyle = '#000'; g.fillRect(0,0,W,H);
+  const e = ease(burst);
+  for (let row = 0; row < rows; row++)
+    for (let col = 0; col < cols; col++) {
+      const n = row*cols + col;
+      if (depth[n] < -1e8) continue;
+      const b = light[n];
+      const h = Math.abs(Math.sin(n*12.9898)*43758.5453) % 1;
+      const h2 = (h*97.13) % 1;
+      let x = (col+.5)*cell, y = (row+.5)*cell;
+      if (e > 0) {
+        x += (h - .5) * W * 1.1 * e;
+        y += (h2 - .65) * H * .5 * e + H * .35 * e * e;
+      }
+      const w = Math.max(0, (b-.6)/.4);             // білі відблиски
+      g.fillStyle = `rgba(${mix(70,255,Math.min(1,b*1.4))|0},${mix(5,235,w)|0},${mix(30,120,b)+w*115|0},${1-e})`;
+      const ch = e > .4 && h > .5 ? '+' : WORD[(col + row*3) % WORD.length];
+      g.fillText(ch, x, y);
+    }
+}
+
+// 0–6 с розквітає, 6–11 крутиться, 11–14 розсипається
+let start = performance.now();
+cv.addEventListener('click', () => {
+  start = performance.now();
+  tg && tg.HapticFeedback && tg.HapticFeedback.impactOccurred('light');
+});
+function frame(now) {
+  const t = ((now - start)/1000) % 15;
+  render(t, ease(t/6), (t - 11)/3);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
