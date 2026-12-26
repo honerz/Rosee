@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>аврора</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>html,body{margin:0;height:100%;background:#02030c;overflow:hidden}canvas{display:block;touch-action:manipulation}</style>
+</head>
+<body>
+<canvas id="c" aria-label="Квітка аврора зі слів «для тебе». Торкніться, щоб повторити"></canvas>
+<script>
+const WORD = "для*тебе*";
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+let W, H, cell, cols, rows;
+function resize() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W*d; cv.height = H*d; cv.style.width = W+'px'; cv.style.height = H+'px';
+  g.setTransform(d,0,0,d,0,0);
+  cell = Math.max(4.8, Math.min(W,H)/72);
+  cols = Math.ceil(W/cell); rows = Math.ceil(H/cell);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+}
+addEventListener('resize', resize); resize();
+
+const mix = (a,b,t) => a+(b-a)*t;
+const ease = t => { t = Math.max(0,Math.min(1,t)); return t*t*(3-2*t); };
+const rnd = n => Math.abs(Math.sin(n*12.9898)*43758.5453) % 1;
+
+// кількість пелюсток, довжина, нахил у повному цвіті
+const LAYERS = [[5,.5,.15],[6,.68,.4],[8,.86,.72],[8,1.02,1.04],[10,1.2,1.36]];
+const PETALS = [];
+LAYERS.forEach(([k,len,open],l) => { for (let i=0;i<k;i++) PETALS.push({l,i,k,len,open}); });
+// опадають по одній, спочатку зовнішні
+PETALS.slice().sort((a,b) => (b.l-a.l) || ((a.i*3)%a.k - (b.i*3)%b.k))
+  .forEach((p,n) => p.fall = 11 + n*.17);
+
+function point(p,u,v,b) {
+  const tilt = mix(.04+p.l*.03, p.open, b), L = p.len*mix(.7,1,b);
+  const a = 2*Math.PI*p.i/p.k + p.l*.55
+          + u*(Math.PI/p.k)*1.35*Math.pow(Math.sin(Math.PI*(.08+.92*v)), .7);
+  const r = L*(Math.sin(tilt)*v + .22*Math.sin(Math.PI*v)) + .05*u*u*v;
+  const y = L*(Math.cos(tilt)*v + .2*b*Math.pow(v,4)*p.l/4);
+  return [r*Math.cos(a), y, r*Math.sin(a)];
+}
+
+function render(t) {
+  const bloom = ease(t/6);
+  const N = cols*rows, depth = new Float32Array(N).fill(-1e9);
+  const lit = new Float32Array(N), hue = new Float32Array(N), alpha = new Float32Array(N);
+  const yaw = t*.5, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(.8), sp = Math.sin(.8);
+  const S = Math.min(W*.43, H*.32)/mix(.8,1.02,bloom);
+  const view = q => {
+    const x = q[0]*cy-q[2]*sy, z = q[0]*sy+q[2]*cy;
+    return [x, q[1]*cp-z*sp, q[1]*sp+z*cp];
+  };
+  PETALS.forEach((p,id) => {
+    const f = Math.max(0, (t-p.fall)/2.6);
+    if (f >= 1) return;
+    const mid = view(point(p,0,.55,bloom));
+    const spin = f*(3+rnd(id)*3)*(id%2 ? 1 : -1), cs = Math.cos(spin), sn = Math.sin(spin);
+    const dx = f*(mid[0]*.7 + Math.sin(f*7+id)*.22), dy = f*f*2.4 + f*.15;
+    const move = q => {
+      if (!f) return q;
+      const x = q[0]-mid[0], y = q[1]-mid[1];
+      return [mid[0]+x*cs-y*sn+dx, mid[1]+x*sn+y*cs-dy, q[2]];
+    };
+    const at = (u,v) => move(view(point(p,u,v,bloom)));
+    for (let a=0;a<=22;a++) for (let c=1;c<=24;c++) {
+      const u = a/11-1, v = c/24, q = at(u,v);
+      const col = Math.floor((W/2+q[0]*S)/cell), row = Math.floor((H/2-(q[1]-.3)*S)/cell);
+      if (col<0 || row<0 || col>=cols || row>=rows) continue;
+      const n = row*cols+col;
+      if (q[2] <= depth[n]) continue;
+      const r = at(u+.03,v), s = at(u,v+.03);
+      const ax=r[0]-q[0], ay=r[1]-q[1], az=r[2]-q[2], bx=s[0]-q[0], by=s[1]-q[1], bz=s[2]-q[2];
+      const nx=ay*bz-az*by, ny=az*bx-ax*bz, nz=ax*by-ay*bx;
+      const diff = Math.abs(-.45*nx+.6*ny+.66*nz)/(Math.hypot(nx,ny,nz)||1);
+      const edge = Math.pow(Math.abs(u),5)*.3 + Math.pow(v,8)*.35;
+      depth[n] = q[2];
+      lit[n] = Math.min(1, .1+.55*diff*(.4+.6*v)+edge);
+      // переливи північного сяйва
+      hue[n] = 235 + 85*Math.sin(v*2.6 + p.l*.7 + u*.8 - t*.9);
+      alpha[n] = 1-f*f;
+    }
+  });
+
+  g.fillStyle = '#02030c'; g.fillRect(0,0,W,H);
+  const glow = g.createRadialGradient(W/2,H/2,0,W/2,H/2,Math.max(W,H)*.5);
+  glow.addColorStop(0, `hsla(${230+60*Math.sin(t*.6)},90%,45%,${.3*bloom})`);
+  glow.addColorStop(1, 'transparent');
+  g.fillStyle = glow; g.fillRect(0,0,W,H);
+  for (let i=0;i<90;i++) {                        // зірки
+    g.fillStyle = `rgba(200,230,255,${.2+.6*Math.abs(Math.sin(t*1.5+i))})`;
+    const s = 1+rnd(i+7)*1.5;
+    g.fillRect(rnd(i)*W, rnd(i+31)*H, s, s);
+  }
+  g.font = `bold ${cell*1.38}px monospace`;
+  for (let n=0;n<N;n++) {
+    if (depth[n] < -1e8) continue;
+    const col = n%cols, row = (n-col)/cols, b = lit[n];
+    g.fillStyle = `hsla(${hue[n]},95%,${18+70*b}%,${alpha[n]})`;
+    g.fillText(WORD[(col+row*3)%WORD.length], (col+.5)*cell, (row+.5)*cell);
+  }
+  // золоті іскри із серцевини
+  const fade = bloom*(1-ease((t-17)/2));
+  for (let i=0;i<60;i++) {
+    const k = (t*.22+rnd(i))%1, a = i*2.4+t*.5, r = .08+k*.5*rnd(i+3);
+    const q = view([r*Math.cos(a), .25+k*.9, r*Math.sin(a)]);
+    g.fillStyle = `rgba(255,220,130,${(1-k)*fade})`;
+    g.beginPath();
+    g.arc(W/2+q[0]*S, H/2-(q[1]-.3)*S, 1+rnd(i+9)*1.8, 0, 7);
+    g.fill();
+  }
+}
+
+let start = performance.now();
+cv.addEventListener('click', () => start = performance.now());
+(function frame(now) {
+  render((((now||start)-start)/1000) % 21);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
